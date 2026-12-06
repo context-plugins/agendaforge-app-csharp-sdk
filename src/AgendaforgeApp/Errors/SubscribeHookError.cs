@@ -1,0 +1,48 @@
+using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
+using AgendaforgeApp.Core.ErrorResponse;
+using AgendaforgeApp.Core.Models;
+using AgendaforgeApp.Models;
+
+namespace AgendaforgeApp.Errors;
+
+public sealed class SubscribeHookError : ApiError
+{
+    private readonly Optional<Error> _errorValue;
+
+    private SubscribeHookError(Optional<Error> errorValue, Optional<RawError> fallback) : base(fallback)
+    {
+        _errorValue = errorValue;
+    }
+
+    private static SubscribeHookError AsError(Error value) => new(Optional<Error>.Some(value), default);
+
+    private static SubscribeHookError AsFallback(RawError value) => new(default, Optional<RawError>.Some(value));
+
+    public bool TryGetError([NotNullWhen(true)] out Error? value) => _errorValue.TryGetValue(out value);
+
+    public TResult Match<TResult>(Func<Error, TResult> onError, Func<RawError, TResult> otherwise) =>
+        this switch
+        {
+            _ when TryGetError(out var errorValue) => onError(errorValue),
+            _ when TryGetRawError(out var fallback) => otherwise(fallback),
+            _ => throw new InvalidOperationException($"{nameof(SubscribeHookError)} holds no value.")
+        };
+
+    public void Match(Action<Error> onError, Action<RawError> otherwise)
+    {
+        if (TryGetError(out var errorValue)) onError(errorValue);
+        else if (TryGetRawError(out var fallback)) otherwise(fallback);
+        else throw new InvalidOperationException($"{nameof(SubscribeHookError)} holds no value.");
+    }
+
+    private static Task<SubscribeHookError> Create(FailedResponse response) =>
+        response.StatusCode switch
+        {
+            400 or 401 or 403 or 404 or 429 or 500 => response.Json<Error>().As(AsError),
+            _ => response.RawBody().As(AsFallback)
+        };
+
+    internal static ApiErrorResponse<SubscribeHookError> Response { get; } = new(Create);
+}
